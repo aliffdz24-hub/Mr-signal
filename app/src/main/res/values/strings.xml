@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mr signal</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <!-- Server & Permissions -->
+    <string name="server_title">خادم التحليل المباشر</string>
+    <string name="server_status_running">الخادم يعمل في المقدمة</string>
+    <string name="server_status_stopped">الخادم متوقف</string>
+    <string name="action_start_server">تشغيل الخادم</string>
+    <string name="action_stop_server">إيقاف الخادم</string>
+    <string name="action_grant_overlay">منح إذن الظهور فوق التطبيقات</string>
+    <string name="action_grant_capture">منح إذن التقاط الشاشة (مرة واحدة)</string>
+    <string name="capture_granted_badge">إذن التقاط الشاشة محفوظ</string>
+    <string name="capture_needed_badge">يتطلب إذن التقاط الشاشة</string>
+    <string name="overlay_granted_badge">الزر الذهبي جاهز فوق MT5</string>
+    <string name="overlay_needed_badge">يتطلب إذن النافذة العائمة</string>
+    <string name="action_show_overlay">إظهار الزر الذهبي العائم</string>
+    <string name="action_hide_overlay">إخفاء الزر الذهبي العائم</string>
+    <string name="action_scan_now">مسح وتحليل الآن</string>
+
+    <!-- Signals & Quant -->
+    <string name="signal_buy">شراء (BUY)</string>
+    <string name="signal_sell">بيع (SELL)</string>
+    <string name="signal_none">لا توجد صفقة</string>
+    <string name="phase_one_source">تحليل الذكاء الاصطناعي المباشر (المرحلة 1)</string>
+    <string name="phase_two_source">الشموع مستخرجة من لقطة شاشة، دقة أقل من بيانات الوسيط</string>
+    <string name="fvg_overlay_toggle">رسم مناطق FVG والإشارات فوق الشارت</string>
+    <string name="fvg_overlay_clear">مسح رسوم الشارت</string>
+
+    <!-- Telegram -->
+    <string name="telegram_sync_title">مزامنة بوت تلغرام (كل 1 ثانية)</string>
+    <string name="telegram_sync_start">تفعيل المزامنة كل 1ث</string>
+    <string name="telegram_sync_stop">إيقاف المزامنة</string>
+    <string name="telegram_subscribers_label">المشتركون (/start)</string>
+
+    <!-- Settings -->
+    <string name="settings_ai_section">إعدادات الذكاء الاصطناعي (OpenAI-Compatible)</string>
+    <string name="settings_api_key_label">مفتاح API</string>
+    <string name="settings_base_url_label">عنوان URL الأساسي</string>
+    <string name="settings_model_label">النموذج</string>
+    <string name="settings_telegram_section">إعدادات بوت تلغرام</string>
+    <string name="settings_telegram_token_label">توكن بوت تلغرام</string>
+    <string name="settings_save_button">حفظ الإعدادات</string>
+    <string name="settings_saved_message">تم حفظ الإعدادات بنجاح</string>
+    <string name="settings_reset_defaults">استعادة الافتراضي</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">خادم Mr signal المباشر</string>
+    <string name="notification_channel_desc">تشغيل التقاط الشاشة وبث إشارات التداول في الخلفية</string>
+    <string name="notification_action_stop">إيقاف الخادم</string>
+</resources>

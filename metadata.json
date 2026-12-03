@@ -1,0 +1,6 @@
+{
+  "name": "Mr signal",
+  "description": "Smart trading chart analyzer overlay for MetaTrader 5 with AI vision, quantitative EMA/RSI/ATR/FVG signal engine, foreground server mode, and 1-second Telegram bot broadcasting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

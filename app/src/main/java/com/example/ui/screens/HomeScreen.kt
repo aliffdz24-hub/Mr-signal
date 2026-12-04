@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CandlestickChart
@@ -199,7 +201,9 @@ fun HomeScreen(
             // 5. Empty State or Signal Cards
             if (signals.isEmpty()) {
                 item {
-                    EmptySignalsCard(hasApiKey = settings.apiKey.isNotBlank())
+                    EmptySignalsCard(
+                        readyWithoutKey = settings.useLocalEnginePrimary || settings.apiKey.isNotBlank()
+                    )
                 }
             } else {
                 items(signals, key = { it.id }) { signal ->
@@ -750,8 +754,8 @@ private fun SignalCard(signal: SignalRecordEntity) {
     var expanded by remember { mutableStateOf(candles.isNotEmpty()) }
 
     val (badgeBg, badgeFg, dirIcon) = when (direction) {
-        TradeDirection.BUY -> Triple(BullishContainer, BullishEmerald, Icons.Default.TrendingUp)
-        TradeDirection.SELL -> Triple(BearishContainer, BearishCrimson, Icons.Default.TrendingDown)
+        TradeDirection.BUY -> Triple(BullishContainer, BullishEmerald, Icons.AutoMirrored.Filled.TrendingUp)
+        TradeDirection.SELL -> Triple(BearishContainer, BearishCrimson, Icons.AutoMirrored.Filled.TrendingDown)
         TradeDirection.NONE -> Triple(NeutralContainer, NeutralAmber, Icons.Default.AutoAwesome)
     }
 
@@ -923,7 +927,7 @@ private fun PriceMetricPill(
 }
 
 @Composable
-private fun EmptySignalsCard(hasApiKey: Boolean) {
+private fun EmptySignalsCard(readyWithoutKey: Boolean) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -948,10 +952,10 @@ private fun EmptySignalsCard(hasApiKey: Boolean) {
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = if (hasApiKey) {
-                    "شغّل الخادم وامنح الإذنين، ثم افتح MetaTrader 5 واضغط الزر الذهبي العائم لالتقاط الشارت."
+                text = if (readyWithoutKey) {
+                    "المحرك المحلي الفوري جاهز! شغّل الخادم وامنح الإذنين، ثم افتح MetaTrader 5 واضغط الزر الذهبي العائم للتحليل ورسم الفجوات."
                 } else {
-                    "انتقل إلى الإعدادات لإدخال مفتاح API وتوكن بوت تلغرام أولاً، ثم ابدأ المسح فوق MT5."
+                    "انتقل إلى الإعدادات لإدخال مفتاح API أو تفعيل المحرك المحلي، ثم ابدأ المسح فوق MT5."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

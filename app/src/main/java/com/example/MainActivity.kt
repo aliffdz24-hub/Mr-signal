@@ -316,6 +316,9 @@ fun MrSignalApp(viewModel: MainViewModel = viewModel()) {
                                 onResetDefaults = { viewModel.resetDefaults() },
                                 onToggleTelegramSync = { enable -> viewModel.toggleTelegramSync(enable) },
                                 onToggleFvgOverlay = { enabled -> viewModel.setFvgOverlayEnabled(enabled) },
+                                onSetEnginePreferences = { localPrimary, aiConfirm ->
+                                    viewModel.setEnginePreferences(localPrimary, aiConfirm)
+                                },
                                 onShowSavedMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }

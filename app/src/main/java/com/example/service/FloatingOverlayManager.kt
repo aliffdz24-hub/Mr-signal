@@ -252,23 +252,23 @@ private class ChartHudOverlayView(context: Context) : FrameLayout(context) {
     private val density = context.resources.displayMetrics.density
 
     private val bullFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x2610B981
+        color = 0x2E10B981
         style = Paint.Style.FILL
     }
     private val bullStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xCC10B981.toInt()
+        color = 0xD910B981.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
+        strokeWidth = 1.6f * density
         pathEffect = DashPathEffect(floatArrayOf(10f, 6f), 0f)
     }
     private val bearFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x26EF4444
+        color = 0x2EEF4444
         style = Paint.Style.FILL
     }
     private val bearStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xCCEF4444.toInt()
+        color = 0xD9EF4444.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
+        strokeWidth = 1.6f * density
         pathEffect = DashPathEffect(floatArrayOf(10f, 6f), 0f)
     }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -305,11 +305,10 @@ private class ChartHudOverlayView(context: Context) : FrameLayout(context) {
         val maxP = data.axisMaxPrice
         val priceRange = (maxP - minP).takeIf { it > 0.0 } ?: return
 
-        // Calibrate vertical plot zone for MetaTrader 5 chart canvas
-        val plotTop = h * 0.14f
-        val plotBottom = h * 0.78f
-        val plotLeft = w * 0.04f
-        val plotRight = w * 0.85f
+        val plotTop = h * data.plotTopRatio
+        val plotBottom = h * data.plotBottomRatio
+        val plotLeft = w * data.plotLeftRatio
+        val plotRight = w * data.plotRightRatio
 
         fun priceToY(price: Double): Float {
             val clamped = price.coerceIn(minP, maxP)
@@ -317,13 +316,14 @@ private class ChartHudOverlayView(context: Context) : FrameLayout(context) {
             return plotTop + ratio * (plotBottom - plotTop)
         }
 
-        // Draw FVG Zones
+        // Draw exact-positioned FVG zones over MT5 candles
         data.fvgZones.forEachIndexed { idx, fvg ->
             val topY = priceToY(fvg.topPrice)
             val botY = priceToY(fvg.bottomPrice)
             val rectTop = minOf(topY, botY)
-            val rectBot = maxOf(topY, botY).coerceAtLeast(rectTop + 6f * density)
-            val zoneLeft = plotLeft + (idx * 14f * density).coerceAtMost(plotRight * 0.35f)
+            val rectBot = maxOf(topY, botY).coerceAtLeast(rectTop + 7f * density)
+            val zoneLeft = fvg.startXRatio?.let { (it * w).coerceIn(plotLeft, plotRight - 24f * density) }
+                ?: (plotLeft + (idx * 16f * density).coerceAtMost((plotRight - plotLeft) * 0.4f))
             val rect = RectF(zoneLeft, rectTop, plotRight, rectBot)
 
             canvas.drawRect(rect, if (fvg.isBullish) bullFillPaint else bearFillPaint)
@@ -331,10 +331,10 @@ private class ChartHudOverlayView(context: Context) : FrameLayout(context) {
 
             textPaint.color = if (fvg.isBullish) 0xFF6EE7B7.toInt() else 0xFFFCA5A5.toInt()
             val label = if (fvg.isBullish) "FVG+" else "FVG-"
-            canvas.drawText(label, zoneLeft + 6f * density, rectTop + 12f * density, textPaint)
+            canvas.drawText(label, zoneLeft + 6f * density, rectTop + 13f * density, textPaint)
         }
 
-        // Draw Entry / SL / TP1 / TP2 horizontal lines
+        // Draw Entry / SL / TP1 / TP2 horizontal lines calibrated to MT5 axis
         fun drawPriceLevel(label: String, price: Double?, colorInt: Int) {
             if (price == null) return
             val y = priceToY(price)
@@ -350,21 +350,20 @@ private class ChartHudOverlayView(context: Context) : FrameLayout(context) {
             canvas.drawText(tag, tagRect.left + 7f * density, tagRect.bottom - 4f * density, textPaint)
         }
 
-        drawPriceLevel("ENTRY", data.entry, 0xFFF4C430.toInt())
-        drawPriceLevel("SL", data.stopLoss, 0xFFEF4444.toInt())
-        drawPriceLevel("TP1", data.tp1, 0xFF10B981.toInt())
-        drawPriceLevel("TP2", data.tp2, 0xFF34D399.toInt())
-
-        // Draw floating BUY / SELL badge at top right of chart plot
         if (data.direction != TradeDirection.NONE) {
+            drawPriceLevel("ENTRY", data.entry, 0xFFF4C430.toInt())
+            drawPriceLevel("SL", data.stopLoss, 0xFFEF4444.toInt())
+            drawPriceLevel("TP1", data.tp1, 0xFF10B981.toInt())
+            drawPriceLevel("TP2", data.tp2, 0xFF34D399.toInt())
+
             val isBuy = data.direction == TradeDirection.BUY
-            badgeBgPaint.color = if (isBuy) 0xE610B981.toInt() else 0xE6EF4444.toInt()
+            badgeBgPaint.color = if (isBuy) 0xEB10B981.toInt() else 0xEBEF4444.toInt()
             textPaint.color = 0xFFFFFFFF.toInt()
             val signalText = if (isBuy) "▲ BUY ${data.symbol} (${data.timeframe})" else "▼ SELL ${data.symbol} (${data.timeframe})"
-            val tw = textPaint.measureText(signalText) + 20f * density
-            val pillRect = RectF(plotRight - tw, plotTop, plotRight, plotTop + 26f * density)
-            canvas.drawRoundRect(pillRect, 12f * density, 12f * density, badgeBgPaint)
-            canvas.drawText(signalText, pillRect.left + 10f * density, pillRect.bottom - 8f * density, textPaint)
+            val tw = textPaint.measureText(signalText) + 22f * density
+            val pillRect = RectF(plotRight - tw, plotTop + 4f * density, plotRight, plotTop + 30f * density)
+            canvas.drawRoundRect(pillRect, 13f * density, 13f * density, badgeBgPaint)
+            canvas.drawText(signalText, pillRect.left + 11f * density, pillRect.bottom - 9f * density, textPaint)
         }
     }
 }

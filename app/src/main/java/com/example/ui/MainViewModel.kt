@@ -119,6 +119,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setEnginePreferences(useLocalPrimary: Boolean, useAiConfirmation: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEnginePreferences(useLocalPrimary, useAiConfirmation)
+        }
+    }
+
     fun clearChartHud() {
         ServerStateHolder.clearChartHud()
     }

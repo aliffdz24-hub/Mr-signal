@@ -24,6 +24,8 @@ data class AppSettings(
     val telegramBotToken: String = defaultTelegramTokenFromBuildConfig(),
     val telegramSyncEnabled: Boolean = false,
     val fvgOverlayEnabled: Boolean = true,
+    val useLocalEnginePrimary: Boolean = true,
+    val useAiConfirmation: Boolean = false,
     val telegramLastUpdateId: Long = 0L,
     val mediaProjectionGrantedOnce: Boolean = false
 ) {
@@ -52,6 +54,8 @@ class SettingsRepository(private val context: Context) {
         val TELEGRAM_TOKEN = stringPreferencesKey("telegram_bot_token")
         val TELEGRAM_SYNC_ENABLED = booleanPreferencesKey("telegram_sync_enabled")
         val FVG_OVERLAY_ENABLED = booleanPreferencesKey("fvg_overlay_enabled")
+        val USE_LOCAL_ENGINE_PRIMARY = booleanPreferencesKey("use_local_engine_primary")
+        val USE_AI_CONFIRMATION = booleanPreferencesKey("use_ai_confirmation")
         val TELEGRAM_LAST_UPDATE_ID = longPreferencesKey("telegram_last_update_id")
         val MEDIA_PROJECTION_GRANTED_ONCE = booleanPreferencesKey("media_projection_granted_once")
     }
@@ -67,6 +71,8 @@ class SettingsRepository(private val context: Context) {
                 ?: AppSettings.defaultTelegramTokenFromBuildConfig(),
             telegramSyncEnabled = prefs[Keys.TELEGRAM_SYNC_ENABLED] ?: false,
             fvgOverlayEnabled = prefs[Keys.FVG_OVERLAY_ENABLED] ?: true,
+            useLocalEnginePrimary = prefs[Keys.USE_LOCAL_ENGINE_PRIMARY] ?: true,
+            useAiConfirmation = prefs[Keys.USE_AI_CONFIRMATION] ?: false,
             telegramLastUpdateId = prefs[Keys.TELEGRAM_LAST_UPDATE_ID] ?: 0L,
             mediaProjectionGrantedOnce = prefs[Keys.MEDIA_PROJECTION_GRANTED_ONCE] ?: false
         )
@@ -97,6 +103,16 @@ class SettingsRepository(private val context: Context) {
     suspend fun setFvgOverlayEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.FVG_OVERLAY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEnginePreferences(
+        useLocalPrimary: Boolean,
+        useAiConfirmation: Boolean
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.USE_LOCAL_ENGINE_PRIMARY] = useLocalPrimary
+            prefs[Keys.USE_AI_CONFIRMATION] = useAiConfirmation
         }
     }
 

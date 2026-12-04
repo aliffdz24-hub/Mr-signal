@@ -19,7 +19,8 @@ data class Candle(
     val open: Double,
     val high: Double,
     val low: Double,
-    val close: Double
+    val close: Double,
+    val xRatio: Float? = null
 )
 
 data class FvgZone(
@@ -28,7 +29,9 @@ data class FvgZone(
     val endIndex: Int,
     val topPrice: Double,
     val bottomPrice: Double,
-    val mitigated: Boolean = false
+    val mitigated: Boolean = false,
+    val startXRatio: Float? = null,
+    val endXRatio: Float? = null
 )
 
 data class Phase1AnalysisResult(
@@ -55,7 +58,12 @@ data class Phase2ExtractionPayload(
     val axisCurrentPrice: Double,
     val axisMinPrice: Double? = null,
     val axisMaxPrice: Double? = null,
-    val candles: List<Candle>
+    val candles: List<Candle>,
+    val plotLeftRatio: Float = 0.03f,
+    val plotTopRatio: Float = 0.12f,
+    val plotRightRatio: Float = 0.83f,
+    val plotBottomRatio: Float = 0.78f,
+    val isMarketClosed: Boolean = false
 )
 
 data class Phase2QuantResult(
@@ -84,6 +92,10 @@ data class Phase2QuantResult(
     val triggeredRules: List<String>,
     val fvgZones: List<FvgZone>,
     val mergedCandles: List<Candle>,
+    val plotLeftRatio: Float = 0.03f,
+    val plotTopRatio: Float = 0.12f,
+    val plotRightRatio: Float = 0.83f,
+    val plotBottomRatio: Float = 0.78f,
     val source: String = PHASE_TWO_SOURCE_TAG
 ) {
     companion object {
@@ -105,5 +117,9 @@ data class ChartOverlayPayload(
     val axisMaxPrice: Double,
     val fvgZones: List<FvgZone>,
     val totalCandleCount: Int,
+    val plotLeftRatio: Float = 0.03f,
+    val plotTopRatio: Float = 0.12f,
+    val plotRightRatio: Float = 0.83f,
+    val plotBottomRatio: Float = 0.78f,
     val timestamp: Long = System.currentTimeMillis()
 )

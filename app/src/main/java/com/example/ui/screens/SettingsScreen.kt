@@ -64,6 +64,7 @@ fun SettingsScreen(
     onResetDefaults: () -> Unit,
     onToggleTelegramSync: (Boolean) -> Unit,
     onToggleFvgOverlay: (Boolean) -> Unit,
+    onSetEnginePreferences: (useLocalPrimary: Boolean, useAiConfirmation: Boolean) -> Unit,
     onShowSavedMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -252,6 +253,69 @@ fun SettingsScreen(
                             Text(
                                 text = if (isSyncing) "مزامنة كل 1ث نشطة — اضغط للإيقاف" else "حفظ وبدء المزامنة كل 1 ثانية",
                                 fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Analysis Engine Mode Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                    border = BorderStroke(1.dp, ObsidianOutline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "التحليل المحلي الفوري (بدون API)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "قراءة محور السعر والشموع واستراتيجيات السكالبينج محلياً بأقل من ثانية",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.useLocalEnginePrimary,
+                                onCheckedChange = { enabled ->
+                                    onSetEnginePreferences(enabled, settings.useAiConfirmation)
+                                }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "تأكيد الذكاء الاصطناعي (اختياري)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "استشارة نموذج API عند ظهور إشارة دون تعطيل المسح المحلي",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.useAiConfirmation,
+                                onCheckedChange = { enabled ->
+                                    onSetEnginePreferences(settings.useLocalEnginePrimary, enabled)
+                                }
                             )
                         }
                     }

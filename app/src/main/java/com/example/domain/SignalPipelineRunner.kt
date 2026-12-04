@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.data.MrSignalRepository
 import com.example.data.network.OpenAiVisionClient
 import com.example.data.network.TelegramBotClient
+import com.example.data.settings.AppSettings
 import com.example.data.settings.SettingsRepository
 import com.example.service.ServerStateHolder
 import java.io.ByteArrayOutputStream
@@ -14,6 +15,8 @@ import kotlin.math.min
 class SignalPipelineRunner(
     private val settingsRepository: SettingsRepository,
     private val repository: MrSignalRepository,
+    private val ocrExtractor: Mt5ChartOcrExtractor = Mt5ChartOcrExtractor(),
+    private val candleScanner: BitmapCandleScanner = BitmapCandleScanner(),
     private val visionClient: OpenAiVisionClient = OpenAiVisionClient(),
     private val quantAnalyzer: QuantAnalyzer = QuantAnalyzer(),
     private val telegramBotClient: TelegramBotClient = TelegramBotClient()
@@ -30,199 +33,11 @@ class SignalPipelineRunner(
 
         return try {
             val settings = settingsRepository.getCurrentSettings()
-            if (settings.apiKey.isBlank()) {
-                val msg = "يرجى إدخال مفتاح API في الإعدادات أولاً"
-                ServerStateHolder.update {
-                    it.copy(isScanning = false, lastError = msg, scanStageText = "مفتاح API مفقود")
-                }
-                return Result.failure(IllegalStateException(msg))
-            }
-
-            val dataUrl = encodeBitmapToDataUrl(bitmap)
-
-            // Phase 1: Direct AI Chart Analysis
-            ServerStateHolder.update {
-                it.copy(scanStageText = "المرحلة 1: قراءة الرسم البياني...")
-            }
-
-            val phase1 = visionClient.analyzePhase1(
-                baseUrl = settings.baseUrl,
-                apiKey = settings.apiKey,
-                model = settings.model,
-                imageBase64DataUrl = dataUrl
-            ).getOrElse { err ->
-                val msg = "فشل المرحلة 1: ${err.message ?: "خطأ اتصال"}"
-                ServerStateHolder.update {
-                    it.copy(isScanning = false, lastError = msg, scanStageText = "خطأ في التحليل")
-                }
-                return Result.failure(err)
-            }
-
-            if (phase1.signal != TradeDirection.NONE && phase1.entry != null && phase1.stopLoss != null) {
-                val subscribers = repository.getActiveSubscribers()
-                val delivered = telegramBotClient.broadcastSignal(
-                    token = settings.telegramBotToken,
-                    subscribers = subscribers,
-                    symbol = phase1.symbol,
-                    timeframe = phase1.timeframe,
-                    direction = phase1.signal,
-                    entry = phase1.entry,
-                    stopLoss = phase1.stopLoss,
-                    tp1 = phase1.tp1,
-                    tp2 = phase1.tp2,
-                    confidence = phase1.confidence,
-                    source = "تحليل الذكاء الاصطناعي المباشر (المرحلة 1)",
-                    rules = listOfNotNull(
-                        "الاتجاه: ${phase1.trend}",
-                        phase1.reasoning.takeIf { it.isNotBlank() }
-                    ),
-                    fvgCount = phase1.fvgZones.size
-                )
-                repository.markSubscribersNotified(delivered)
-                repository.savePhase1Signal(phase1, delivered.size)
-
-                val minP = phase1.axisMinPrice ?: listOfNotNull(
-                    phase1.stopLoss, phase1.entry, phase1.tp1, phase1.tp2, phase1.currentPrice
-                ).minOrNull()?.times(0.997) ?: (phase1.currentPrice * 0.995)
-                val maxP = phase1.axisMaxPrice ?: listOfNotNull(
-                    phase1.stopLoss, phase1.entry, phase1.tp1, phase1.tp2, phase1.currentPrice
-                ).maxOrNull()?.times(1.003) ?: (phase1.currentPrice * 1.005)
-
-                val overlayPayload = if (settings.fvgOverlayEnabled) {
-                    ChartOverlayPayload(
-                        symbol = phase1.symbol,
-                        timeframe = phase1.timeframe,
-                        direction = phase1.signal,
-                        currentPrice = phase1.currentPrice,
-                        entry = phase1.entry,
-                        stopLoss = phase1.stopLoss,
-                        tp1 = phase1.tp1,
-                        tp2 = phase1.tp2,
-                        axisMinPrice = minP,
-                        axisMaxPrice = maxP,
-                        fvgZones = phase1.fvgZones,
-                        totalCandleCount = 0
-                    )
-                } else null
-
-                val statusMsg = "${phase1.signal.arabicLabel} ${phase1.symbol} @ ${fmt(phase1.entry)}"
-                ServerStateHolder.update {
-                    it.copy(
-                        isScanning = false,
-                        scanStageText = statusMsg,
-                        lastError = null,
-                        activeOverlayPayload = overlayPayload,
-                        scansCompleted = it.scansCompleted + 1
-                    )
-                }
-                return Result.success(statusMsg)
-            }
-
-            // Phase 2: Extract OHLC candles, validate, merge locally, and run programmatic Quant Engine
-            ServerStateHolder.update {
-                it.copy(scanStageText = "المرحلة 2: استخراج الشموع والحساب الكمي...")
-            }
-
-            val extraction = visionClient.extractPhase2Candles(
-                baseUrl = settings.baseUrl,
-                apiKey = settings.apiKey,
-                model = settings.model,
-                imageBase64DataUrl = dataUrl
-            ).getOrElse { err ->
-                val msg = "فشل استخراج الشموع (المرحلة 2): ${err.message ?: "خطأ"}"
-                ServerStateHolder.update {
-                    it.copy(isScanning = false, lastError = msg, scanStageText = "فشل استخراج الشموع")
-                }
-                return Result.failure(err)
-            }
-
-            val resolvedSymbol = extraction.symbol.takeIf { it != "UNKNOWN" } ?: phase1.symbol
-            val resolvedTf = extraction.timeframe.takeIf { it.isNotBlank() } ?: phase1.timeframe
-            val normalizedPayload = extraction.copy(symbol = resolvedSymbol, timeframe = resolvedTf)
-
-            val existingCandles = repository.loadMergedCandles(resolvedSymbol, resolvedTf)
-            val quantResult = quantAnalyzer.analyze(normalizedPayload, existingCandles)
-
-            if (!quantResult.isValid) {
-                val rejection = quantResult.rejectionReason ?: "استخلاص غير صالح"
-                ServerStateHolder.update {
-                    it.copy(
-                        isScanning = false,
-                        lastError = rejection,
-                        scanStageText = "تم رفض الاستخلاص",
-                        scansCompleted = it.scansCompleted + 1
-                    )
-                }
-                return Result.failure(IllegalArgumentException(rejection))
-            }
-
-            // Save merged candles locally in Room
-            repository.saveMergedCandles(resolvedSymbol, resolvedTf, quantResult.mergedCandles)
-
-            var sentCount = 0
-            if (quantResult.signal != TradeDirection.NONE) {
-                val subscribers = repository.getActiveSubscribers()
-                val delivered = telegramBotClient.broadcastSignal(
-                    token = settings.telegramBotToken,
-                    subscribers = subscribers,
-                    symbol = resolvedSymbol,
-                    timeframe = resolvedTf,
-                    direction = quantResult.signal,
-                    entry = quantResult.entry,
-                    stopLoss = quantResult.stopLoss,
-                    tp1 = quantResult.tp1,
-                    tp2 = quantResult.tp2,
-                    confidence = quantResult.confidence,
-                    source = quantResult.source,
-                    rules = quantResult.triggeredRules,
-                    fvgCount = quantResult.fvgZones.size
-                )
-                repository.markSubscribersNotified(delivered)
-                sentCount = delivered.size
-            }
-
-            repository.savePhase2Signal(quantResult, sentCount)
-
-            val candleLow = quantResult.mergedCandles.takeLast(50).minOf { it.low }
-            val candleHigh = quantResult.mergedCandles.takeLast(50).maxOf { it.high }
-            val minP = quantResult.axisMinPrice ?: min(candleLow, quantResult.stopLoss ?: candleLow)
-            val maxP = quantResult.axisMaxPrice ?: max(candleHigh, quantResult.tp2 ?: candleHigh)
-
-            val overlayPayload = if (settings.fvgOverlayEnabled &&
-                (quantResult.signal != TradeDirection.NONE || quantResult.fvgZones.isNotEmpty())
-            ) {
-                ChartOverlayPayload(
-                    symbol = resolvedSymbol,
-                    timeframe = resolvedTf,
-                    direction = quantResult.signal,
-                    currentPrice = quantResult.axisCurrentPrice,
-                    entry = quantResult.entry,
-                    stopLoss = quantResult.stopLoss,
-                    tp1 = quantResult.tp1,
-                    tp2 = quantResult.tp2,
-                    axisMinPrice = minP,
-                    axisMaxPrice = maxP,
-                    fvgZones = quantResult.fvgZones,
-                    totalCandleCount = quantResult.mergedCandles.size
-                )
-            } else null
-
-            val finalStatus = if (quantResult.signal != TradeDirection.NONE) {
-                "${quantResult.signal.arabicLabel} $resolvedSymbol (كمي)"
+            if (settings.useLocalEnginePrimary) {
+                runLocalFirstPipeline(bitmap, settings)
             } else {
-                "لا توجد صفقة | دمج ${quantResult.mergedCandleCount} شمعة | FVG: ${quantResult.fvgZones.size}"
+                runAiPrimaryPipeline(bitmap, settings)
             }
-
-            ServerStateHolder.update {
-                it.copy(
-                    isScanning = false,
-                    scanStageText = finalStatus,
-                    lastError = null,
-                    activeOverlayPayload = overlayPayload,
-                    scansCompleted = it.scansCompleted + 1
-                )
-            }
-            Result.success(finalStatus)
         } catch (t: Throwable) {
             val msg = t.message ?: "خطأ غير متوقع"
             ServerStateHolder.update {
@@ -230,6 +45,238 @@ class SignalPipelineRunner(
             }
             Result.failure(t)
         }
+    }
+
+    private suspend fun runLocalFirstPipeline(
+        bitmap: Bitmap,
+        settings: AppSettings
+    ): Result<String> {
+        ServerStateHolder.update {
+            it.copy(scanStageText = "قراءة محور السعر والزوج محلياً...")
+        }
+
+        val metadata = ocrExtractor.extractMetadata(bitmap).getOrElse { err ->
+            val msg = "تعذر قراءة نصوص MT5: ${err.message ?: "خطأ OCR"}"
+            ServerStateHolder.update {
+                it.copy(isScanning = false, lastError = msg, scanStageText = "فشل قراءة الشارت")
+            }
+            return Result.failure(err)
+        }
+
+        ServerStateHolder.update {
+            it.copy(scanStageText = "مسح الشموع (${metadata.symbol} ${metadata.timeframe})...")
+        }
+
+        val extraction = candleScanner.scanFromBitmap(bitmap, metadata).getOrElse { err ->
+            val msg = err.message ?: "تعذر استخراج الشموع من الشاشة"
+            ServerStateHolder.update {
+                it.copy(isScanning = false, lastError = msg, scanStageText = "فشل مسح الشموع")
+            }
+            return Result.failure(err)
+        }
+
+        val existingCandles = repository.loadMergedCandles(extraction.symbol, extraction.timeframe)
+        val quantResult = quantAnalyzer.analyze(extraction, existingCandles)
+
+        if (!quantResult.isValid) {
+            val rejection = quantResult.rejectionReason ?: "استخلاص غير صالح"
+            ServerStateHolder.update {
+                it.copy(
+                    isScanning = false,
+                    lastError = rejection,
+                    scanStageText = "تم رفض المسح",
+                    scansCompleted = it.scansCompleted + 1
+                )
+            }
+            return Result.failure(IllegalArgumentException(rejection))
+        }
+
+        repository.saveMergedCandles(extraction.symbol, extraction.timeframe, quantResult.mergedCandles)
+
+        // Optional non-blocking AI confirmation if user explicitly enabled it and configured an API key
+        var finalRules = quantResult.triggeredRules
+        if (settings.useAiConfirmation && settings.apiKey.isNotBlank() && quantResult.signal != TradeDirection.NONE) {
+            ServerStateHolder.update {
+                it.copy(scanStageText = "تأكيد الذكاء الاصطناعي الاختياري...")
+            }
+            val aiCheck = runCatching {
+                val dataUrl = encodeBitmapToDataUrl(bitmap)
+                visionClient.analyzePhase1(
+                    baseUrl = settings.baseUrl,
+                    apiKey = settings.apiKey,
+                    model = settings.model,
+                    imageBase64DataUrl = dataUrl
+                ).getOrNull()
+            }.getOrNull()
+
+            if (aiCheck != null && aiCheck.signal == quantResult.signal) {
+                finalRules = finalRules + "تأكيد الذكاء الاصطناعي: ${aiCheck.signal.name} (${aiCheck.confidence}%)"
+            }
+        }
+
+        val finalQuant = quantResult.copy(triggeredRules = finalRules)
+
+        var sentCount = 0
+        if (finalQuant.signal != TradeDirection.NONE) {
+            val subscribers = repository.getActiveSubscribers()
+            val delivered = telegramBotClient.broadcastSignal(
+                token = settings.telegramBotToken,
+                subscribers = subscribers,
+                symbol = finalQuant.symbol,
+                timeframe = finalQuant.timeframe,
+                direction = finalQuant.signal,
+                entry = finalQuant.entry,
+                stopLoss = finalQuant.stopLoss,
+                tp1 = finalQuant.tp1,
+                tp2 = finalQuant.tp2,
+                confidence = finalQuant.confidence,
+                source = finalQuant.source,
+                rules = finalQuant.triggeredRules,
+                fvgCount = finalQuant.fvgZones.size
+            )
+            repository.markSubscribersNotified(delivered)
+            sentCount = delivered.size
+        }
+
+        repository.savePhase2Signal(finalQuant, sentCount)
+
+        val minP = finalQuant.axisMinPrice ?: finalQuant.mergedCandles.takeLast(50).minOf { it.low }
+        val maxP = finalQuant.axisMaxPrice ?: finalQuant.mergedCandles.takeLast(50).maxOf { it.high }
+
+        val overlayPayload = if (settings.fvgOverlayEnabled &&
+            (finalQuant.signal != TradeDirection.NONE || finalQuant.fvgZones.isNotEmpty())
+        ) {
+            ChartOverlayPayload(
+                symbol = finalQuant.symbol,
+                timeframe = finalQuant.timeframe,
+                direction = finalQuant.signal,
+                currentPrice = finalQuant.axisCurrentPrice,
+                entry = finalQuant.entry,
+                stopLoss = finalQuant.stopLoss,
+                tp1 = finalQuant.tp1,
+                tp2 = finalQuant.tp2,
+                axisMinPrice = minP,
+                axisMaxPrice = maxP,
+                fvgZones = finalQuant.fvgZones,
+                totalCandleCount = finalQuant.mergedCandles.size,
+                plotLeftRatio = finalQuant.plotLeftRatio,
+                plotTopRatio = finalQuant.plotTopRatio,
+                plotRightRatio = finalQuant.plotRightRatio,
+                plotBottomRatio = finalQuant.plotBottomRatio
+            )
+        } else null
+
+        val statusText = when {
+            extraction.isMarketClosed ->
+                "السوق مغلق • ${finalQuant.symbol} | FVG: ${finalQuant.fvgZones.size}"
+            finalQuant.signal != TradeDirection.NONE ->
+                "${finalQuant.signal.arabicLabel} ${finalQuant.symbol} @ ${fmt(finalQuant.entry)} | FVG: ${finalQuant.fvgZones.size}"
+            else ->
+                "${finalQuant.symbol} ${finalQuant.timeframe} • لا صفقة (${finalQuant.extractedCount} شمعة | FVG: ${finalQuant.fvgZones.size})"
+        }
+
+        ServerStateHolder.update {
+            it.copy(
+                isScanning = false,
+                scanStageText = statusText,
+                lastError = null,
+                activeOverlayPayload = overlayPayload,
+                scansCompleted = it.scansCompleted + 1
+            )
+        }
+        return Result.success(statusText)
+    }
+
+    private suspend fun runAiPrimaryPipeline(
+        bitmap: Bitmap,
+        settings: AppSettings
+    ): Result<String> {
+        if (settings.apiKey.isBlank()) {
+            val msg = "يرجى إدخال مفتاح API أو تفعيل المحرك المحلي في الإعدادات"
+            ServerStateHolder.update {
+                it.copy(isScanning = false, lastError = msg, scanStageText = "مفتاح API مفقود")
+            }
+            return Result.failure(IllegalStateException(msg))
+        }
+
+        val dataUrl = encodeBitmapToDataUrl(bitmap)
+
+        ServerStateHolder.update {
+            it.copy(scanStageText = "المرحلة 1: قراءة الرسم البياني...")
+        }
+
+        val phase1 = visionClient.analyzePhase1(
+            baseUrl = settings.baseUrl,
+            apiKey = settings.apiKey,
+            model = settings.model,
+            imageBase64DataUrl = dataUrl
+        ).getOrElse {
+            // Automatic resilient fallback to on-device scanner if remote AI fails
+            return runLocalFirstPipeline(bitmap, settings)
+        }
+
+        if (phase1.signal != TradeDirection.NONE && phase1.entry != null && phase1.stopLoss != null) {
+            val subscribers = repository.getActiveSubscribers()
+            val delivered = telegramBotClient.broadcastSignal(
+                token = settings.telegramBotToken,
+                subscribers = subscribers,
+                symbol = phase1.symbol,
+                timeframe = phase1.timeframe,
+                direction = phase1.signal,
+                entry = phase1.entry,
+                stopLoss = phase1.stopLoss,
+                tp1 = phase1.tp1,
+                tp2 = phase1.tp2,
+                confidence = phase1.confidence,
+                source = "تحليل الذكاء الاصطناعي المباشر (المرحلة 1)",
+                rules = listOfNotNull(
+                    "الاتجاه: ${phase1.trend}",
+                    phase1.reasoning.takeIf { it.isNotBlank() }
+                ),
+                fvgCount = phase1.fvgZones.size
+            )
+            repository.markSubscribersNotified(delivered)
+            repository.savePhase1Signal(phase1, delivered.size)
+
+            val minP = phase1.axisMinPrice ?: listOfNotNull(
+                phase1.stopLoss, phase1.entry, phase1.tp1, phase1.tp2, phase1.currentPrice
+            ).minOrNull()?.times(0.997) ?: (phase1.currentPrice * 0.995)
+            val maxP = phase1.axisMaxPrice ?: listOfNotNull(
+                phase1.stopLoss, phase1.entry, phase1.tp1, phase1.tp2, phase1.currentPrice
+            ).maxOrNull()?.times(1.003) ?: (phase1.currentPrice * 1.005)
+
+            val overlayPayload = if (settings.fvgOverlayEnabled) {
+                ChartOverlayPayload(
+                    symbol = phase1.symbol,
+                    timeframe = phase1.timeframe,
+                    direction = phase1.signal,
+                    currentPrice = phase1.currentPrice,
+                    entry = phase1.entry,
+                    stopLoss = phase1.stopLoss,
+                    tp1 = phase1.tp1,
+                    tp2 = phase1.tp2,
+                    axisMinPrice = minP,
+                    axisMaxPrice = maxP,
+                    fvgZones = phase1.fvgZones,
+                    totalCandleCount = 0
+                )
+            } else null
+
+            val statusMsg = "${phase1.signal.arabicLabel} ${phase1.symbol} @ ${fmt(phase1.entry)}"
+            ServerStateHolder.update {
+                it.copy(
+                    isScanning = false,
+                    scanStageText = statusMsg,
+                    lastError = null,
+                    activeOverlayPayload = overlayPayload,
+                    scansCompleted = it.scansCompleted + 1
+                )
+            }
+            return Result.success(statusMsg)
+        }
+
+        // Phase 2 fallback via local scanner if AI returned NONE or remote extraction fails
+        return runLocalFirstPipeline(bitmap, settings)
     }
 
     private fun encodeBitmapToDataUrl(source: Bitmap): String {

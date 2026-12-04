@@ -68,7 +68,6 @@ class QuantAnalyzer {
             if (gapRatio <= 0.015) {
                 existing + incoming
             } else {
-                // Unrelated zoom/history jump: replace with fresh calibrated series
                 incoming
             }
         }
@@ -109,7 +108,11 @@ class QuantAnalyzer {
                 rangeLow48 = null,
                 triggeredRules = emptyList(),
                 fvgZones = emptyList(),
-                mergedCandles = existingCandles
+                mergedCandles = existingCandles,
+                plotLeftRatio = payload.plotLeftRatio,
+                plotTopRatio = payload.plotTopRatio,
+                plotRightRatio = payload.plotRightRatio,
+                plotBottomRatio = payload.plotBottomRatio
             )
         }
 
@@ -132,7 +135,6 @@ class QuantAnalyzer {
         val lastCandle = merged.last()
         val entryPrice = payload.axisCurrentPrice
 
-        // Lookback window for 48-candle range breakout (last up to 48 bars before current candle)
         val lookbackWindow = merged.dropLast(1).takeLast(48)
         val rangeHigh48 = lookbackWindow.maxOf { it.high }
         val rangeLow48 = lookbackWindow.minOf { it.low }
@@ -140,7 +142,7 @@ class QuantAnalyzer {
         val bullRules = mutableListOf<String>()
         val bearRules = mutableListOf<String>()
 
-        // Rule 1: EMA 9/21 + EMA 50 Trend Filter
+        // Core Rule 1: EMA 9/21 + EMA 50 Trend Filter
         if (ema9 > ema21 && lastCandle.close > ema50 && ema21 >= ema50 * 0.999) {
             bullRules += "توافق EMA 9/21 الصاعد فوق فلتر الاتجاه EMA 50"
         }
@@ -148,7 +150,7 @@ class QuantAnalyzer {
             bearRules += "توافق EMA 9/21 الهابط أسفل فلتر الاتجاه EMA 50"
         }
 
-        // Rule 2: RSI 14 bounce at 30 / 70 aligned with Trend
+        // Core Rule 2: RSI 14 bounce at 30 / 70 aligned with Trend
         val dippedNear30 = recentRsiWindow.any { it <= 30.5 }
         val peakedNear70 = recentRsiWindow.any { it >= 69.5 }
         if (lastCandle.close > ema50 && dippedNear30 && currRsi > prevRsi && currRsi > 30.0) {
@@ -158,7 +160,7 @@ class QuantAnalyzer {
             bearRules += "ارتداد RSI(14) من منطقة 70 متوافق مع الاتجاه الهابط"
         }
 
-        // Rule 3: 48-candle range breakout
+        // Core Rule 3: 48-candle range breakout
         if (lastCandle.close > rangeHigh48) {
             bullRules += "اختراق قمة نطاق آخر ${lookbackWindow.size} شمعة"
         }
@@ -166,7 +168,24 @@ class QuantAnalyzer {
             bearRules += "كسر قاع نطاق آخر ${lookbackWindow.size} شمعة"
         }
 
-        // FVG proximity insight (informational & confidence booster, does not replace >=2 core rule gate)
+        // Hidden Institutional Scalping Strategy A: Liquidity Sweep + Rejection Wick
+        val recentSwingWindow = merged.dropLast(2).takeLast(12)
+        if (recentSwingWindow.isNotEmpty()) {
+            val swingLow = recentSwingWindow.minOf { it.low }
+            val swingHigh = recentSwingWindow.maxOf { it.high }
+            val barRange = (lastCandle.high - lastCandle.low).coerceAtLeast(1e-6)
+            val lowerWick = min(lastCandle.open, lastCandle.close) - lastCandle.low
+            val upperWick = lastCandle.high - max(lastCandle.open, lastCandle.close)
+
+            if (lastCandle.low < swingLow && lastCandle.close > swingLow && lowerWick / barRange >= 0.38) {
+                bullRules += "سحب سيولة سفلي مع ذيل رفض شرائي"
+            }
+            if (lastCandle.high > swingHigh && lastCandle.close < swingHigh && upperWick / barRange >= 0.38) {
+                bearRules += "سحب سيولة علوي مع ذيل رفض بيعي"
+            }
+        }
+
+        // Hidden Institutional Scalping Strategy B: Unmitigated FVG Tap aligned with Trend
         val activeBullFvgRetest = fvgZones.any {
             it.isBullish && !it.mitigated &&
                 lastCandle.low <= it.topPrice && lastCandle.close >= it.bottomPrice
@@ -175,23 +194,47 @@ class QuantAnalyzer {
             !it.isBullish && !it.mitigated &&
                 lastCandle.high >= it.bottomPrice && lastCandle.close <= it.topPrice
         }
+        if (activeBullFvgRetest && lastCandle.close >= ema50) {
+            bullRules += "إعادة اختبار فجوة قيمة عادلة شرائية (FVG)"
+        }
+        if (activeBearFvgRetest && lastCandle.close <= ema50) {
+            bearRules += "إعادة اختبار فجوة قيمة عادلة بيعية (FVG)"
+        }
+
+        // Hidden Institutional Scalping Strategy C: EMA Pullback Micro-Momentum
+        if (merged.size >= 4) {
+            val prev = merged[merged.size - 2]
+            val bodyRatio = abs(lastCandle.close - lastCandle.open) /
+                (lastCandle.high - lastCandle.low).coerceAtLeast(1e-6)
+            if (ema9 > ema21 && prev.low <= ema21 * 1.0008 &&
+                lastCandle.close > ema9 && lastCandle.close > lastCandle.open && bodyRatio >= 0.45
+            ) {
+                bullRules += "ارتداد سكالبينج من متوسط EMA 21 مع زخم صاعد"
+            }
+            if (ema9 < ema21 && prev.high >= ema21 * 0.9992 &&
+                lastCandle.close < ema9 && lastCandle.close < lastCandle.open && bodyRatio >= 0.45
+            ) {
+                bearRules += "ارتداد سكالبينج من متوسط EMA 21 مع زخم هابط"
+            }
+        }
+
+        // Hidden Dead-Market Volatility Gate
+        val avgRange = merged.takeLast(20).map { it.high - it.low }.average()
+        val isDeadVolatility = avgRange <= 0.0 || atr14 < avgRange * 0.35
 
         val direction = when {
+            payload.isMarketClosed || isDeadVolatility -> TradeDirection.NONE
             bullRules.size >= 2 && bullRules.size > bearRules.size -> TradeDirection.BUY
             bearRules.size >= 2 && bearRules.size > bullRules.size -> TradeDirection.SELL
             else -> TradeDirection.NONE
         }
 
-        val activeRules = when (direction) {
-            TradeDirection.BUY -> buildList {
-                addAll(bullRules)
-                if (activeBullFvgRetest) add("إعادة اختبار فجوة قيمة عادلة شرائية (FVG)")
-            }
-            TradeDirection.SELL -> buildList {
-                addAll(bearRules)
-                if (activeBearFvgRetest) add("إعادة اختبار فجوة قيمة عادلة بيعية (FVG)")
-            }
-            TradeDirection.NONE -> (bullRules + bearRules).ifEmpty {
+        val activeRules = when {
+            payload.isMarketClosed -> listOf("السوق مغلق حالياً — تم إيقاف إشارات الدخول")
+            isDeadVolatility -> listOf("تذبذب ضعيف جداً (ركود سيولة)")
+            direction == TradeDirection.BUY -> bullRules
+            direction == TradeDirection.SELL -> bearRules
+            else -> (bullRules + bearRules).ifEmpty {
                 listOf("توافق أقل من قاعدتين (Buy=${bullRules.size}, Sell=${bearRules.size})")
             }
         }
@@ -214,8 +257,8 @@ class QuantAnalyzer {
         }
 
         val confidence = when (direction) {
-            TradeDirection.BUY -> (58 + (bullRules.size * 12) + if (activeBullFvgRetest) 8 else 0).coerceIn(55, 95)
-            TradeDirection.SELL -> (58 + (bearRules.size * 12) + if (activeBearFvgRetest) 8 else 0).coerceIn(55, 95)
+            TradeDirection.BUY -> (56 + (bullRules.size * 10)).coerceIn(55, 96)
+            TradeDirection.SELL -> (56 + (bearRules.size * 10)).coerceIn(55, 96)
             TradeDirection.NONE -> 0
         }
 
@@ -244,7 +287,11 @@ class QuantAnalyzer {
             rangeLow48 = rangeLow48,
             triggeredRules = activeRules,
             fvgZones = fvgZones,
-            mergedCandles = merged
+            mergedCandles = merged,
+            plotLeftRatio = payload.plotLeftRatio,
+            plotTopRatio = payload.plotTopRatio,
+            plotRightRatio = payload.plotRightRatio,
+            plotBottomRatio = payload.plotBottomRatio
         )
     }
 
@@ -325,7 +372,6 @@ class QuantAnalyzer {
             val right = candles[i]
             val minGap = right.close * 0.00015
 
-            // Bullish Fair Value Gap: candle[i].low > candle[i-2].high
             if (right.low - left.high > minGap) {
                 val top = right.low
                 val bottom = left.high
@@ -336,11 +382,12 @@ class QuantAnalyzer {
                     endIndex = i,
                     topPrice = top,
                     bottomPrice = bottom,
-                    mitigated = mitigated
+                    mitigated = mitigated,
+                    startXRatio = left.xRatio,
+                    endXRatio = right.xRatio
                 )
             }
 
-            // Bearish Fair Value Gap: candle[i].high < candle[i-2].low
             if (left.low - right.high > minGap) {
                 val top = left.low
                 val bottom = right.high
@@ -351,7 +398,9 @@ class QuantAnalyzer {
                     endIndex = i,
                     topPrice = top,
                     bottomPrice = bottom,
-                    mitigated = mitigated
+                    mitigated = mitigated,
+                    startXRatio = left.xRatio,
+                    endXRatio = right.xRatio
                 )
             }
         }
